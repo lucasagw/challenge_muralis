@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: stream-manager
+
+  output:
+    ansi:
+      enabled: ALWAYS
+
+  cloud:
+    function:
+      definition: hydrantReadings;processPressureTelemetry
+
+    stream:
+      # --- CONFIGURAÇÕES GENÉRICAS (RETRY & BACKOFF) ---
+      bindings:
+        hydrantReadings-in-0:
+          destination: hydrant.readings
+          group: challenge
+          consumer:
+            concurrency: 5                  # Processa 5 msgs em paralelo
+            max-attempts: 3                 # Tenta 3 vezes no total
+            back-off-initial-interval: 1000 # Espera 1s na primeira falha
+            back-off-max-interval: 10000    # Teto máximo de espera (10s)
+            back-off-multiplier: 2.0        # Exponencial: 1s -> 2s -> 4s -> ...
+
+        processPressureTelemetry-in-0:
+          destination: pipe.pressure
+          group: challenge
+          consumer:
+            concurrency: 5
+            max-attempts: 3
+            back-off-initial-interval: 1000
+            back-off-max-interval: 10000
+            back-off-multiplier: 2.0
+
+      # --- CONFIGURAÇÕES ESPECÍFICAS DO RABBITMQ (DLQ) ---
+      rabbit:
+        bindings:
+          hydrantReadings-in-0:
+            consumer:
+              auto-bind-dlq: true            # Cria a fila .dlq automaticamente
+              dead-letter-queue-name: hydrant.readings.dlq # Nome da fila de mortos/erros
+              republish-to-dlq: true         # Inclui o StackTrace do erro no Header da mensagem (para debug)
+
+          processPressureTelemetry-in-0:
+            consumer:
+              auto-bind-dlq: true
+              dead-letter-queue-name: pipe.pressure.dlq
+              republish-to-dlq: true
+
+app:
+  pipe:
+    pressure:
+      limits:
+        min: ${MIN_LIMIT_PIPE_PRESSURE:10} # (15 - 5)
+        max: ${MAX_LIMIT_PIPE_PRESSURE:35} # (30 + 5)

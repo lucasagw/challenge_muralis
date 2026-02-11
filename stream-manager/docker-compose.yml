@@ -1,0 +1,62 @@
+version: '3.8'
+
+services:
+  # ----------------------------------------------------------------
+  # SERVIÇO 1: RabbitMQ (Message Broker)
+  # ----------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: saneamento-rabbitmq
+    hostname: rabbitmq
+    ports:
+      - "5672:5672"   # Porta AMQP (Comunicação entre serviços)
+      - "15672:15672" # Porta Dashboard (http://localhost:15672)
+      - "5552:5552"   # Porta Stream (Alta performance)
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+      # Habilita suporte a Streams
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbitmq_stream advertised_host localhost"
+    # Ativa plugins necessários
+    command: >
+      sh -c "rabbitmq-plugins enable --offline rabbitmq_management rabbitmq_stream && rabbitmq-server"
+    # Healthcheck: Garante que o RabbitMQ subiu antes da aplicação tentar conectar
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - saneamento-network
+
+  # ----------------------------------------------------------------
+  # SERVIÇO 2: Sua Aplicação Java (API)
+  # ----------------------------------------------------------------
+  app:
+    build: .
+    container_name: saneamento-api
+    ports:
+      - "8080:8080"
+    environment:
+      # Conexão com RabbitMQ (nome do host = nome do serviço acima 'rabbitmq')
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: guest
+      SPRING_RABBITMQ_PASSWORD: guest
+
+      # Variáveis de Negócio (Limites de Pressão)
+      MIN_LIMIT_PIPE_PRESSURE: 10
+      MAX_LIMIT_PIPE_PRESSURE: 35
+
+      # Força cores no log do container
+      SPRING_OUTPUT_ANSI_ENABLED: ALWAYS
+    depends_on:
+      rabbitmq:
+        condition: service_healthy # Só inicia quando o Rabbit estiver pronto (evita erros de conexão)
+    networks:
+      - saneamento-network
+    restart: always
+
+networks:
+  saneamento-network:
+    driver: bridge
